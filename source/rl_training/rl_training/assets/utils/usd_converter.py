@@ -192,6 +192,8 @@ class UsdConverter:
                 yield lock_file
             finally:
                 fcntl.flock(lock_file, fcntl.LOCK_UN)
+    
+
 
     def _convert_urdf(
         self,
@@ -247,6 +249,9 @@ class UsdConverter:
                 if is_temp_file and os.path.exists(usd_path):
                     os.unlink(usd_path)
                 raise RuntimeError(f"URDF conversion failed: {str(e)}") from e
+
+
+    
 
     def _convert_xacro(
         self,

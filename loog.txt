@@ -1,0 +1,2 @@
+记住老长时间不用回来要先执行
+python -m pip install -e source/rl_training

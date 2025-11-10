@@ -36,7 +36,8 @@ import rl_training.tasks.manager_based.locomotion.velocity.mdp as mdp
 ##
 # Pre-defined configs
 ##
-from isaaclab.terrains.config.rough import ROUGH_TERRAINS_CFG  # isort: skip
+# from isaaclab.terrains.config.rough import ROUGH_TERRAINS_CFG  # isort: skip
+from rl_training.tasks.manager_based.locomotion.velocity.terrains import ROUGH_TERRAINS_CFG
 
 
 ##
@@ -47,7 +48,10 @@ from isaaclab.terrains.config.rough import ROUGH_TERRAINS_CFG  # isort: skip
 @configclass
 class MySceneCfg(InteractiveSceneCfg):
     """Configuration for the terrain scene with a legged robot."""
-
+    # num_envs=4096
+    # env_spacing=2.5
+    num_envs: int = 4096
+    env_spacing: float = 2.5
     # ground terrain
     terrain = TerrainImporterCfg(
         prim_path="/World/ground",
@@ -71,24 +75,55 @@ class MySceneCfg(InteractiveSceneCfg):
     )
     # robots
     robot: ArticulationCfg = MISSING
-    # sensors
+
+    # sensors (IsaacLab 2024.3+ 兼容版本)
+    # from isaaclab.sensors import RayCasterCfg, patterns
+
+    # --- 主高度扫描器（全局） ---
     height_scanner = RayCasterCfg(
         prim_path="{ENV_REGEX_NS}/Robot/base",
+        # attach_to="robot",  # ✅ 附着在机器人上
         offset=RayCasterCfg.OffsetCfg(pos=(0.0, 0.0, 20.0)),
-        ray_alignment="yaw",
+        # reference_frame="local_yaw",  # ✅ 替代 ray_alignment="yaw"
+        # ray_alignment="yaw", 
+        attach_yaw_only=True,
         pattern_cfg=patterns.GridPatternCfg(resolution=0.1, size=[1.6, 1.0]),
         debug_vis=False,
         mesh_prim_paths=["/World/ground"],
     )
+
+    # --- 局部高度扫描器（底座局部） ---
     height_scanner_base = RayCasterCfg(
         prim_path="{ENV_REGEX_NS}/Robot/base",
+        # attach_to="robot",
         offset=RayCasterCfg.OffsetCfg(pos=(0.0, 0.0, 20.0)),
-        ray_alignment="yaw",
+        # reference_frame="local_yaw",  # ✅ 同样替代 yaw 对齐
+        # ray_alignment="yaw", 
+        attach_yaw_only=True,
         pattern_cfg=patterns.GridPatternCfg(resolution=0.05, size=(0.1, 0.1)),
         debug_vis=False,
         mesh_prim_paths=["/World/ground"],
     )
-    contact_forces = ContactSensorCfg(prim_path="{ENV_REGEX_NS}/Robot/.*", history_length=3, track_air_time=True)
+    # # sensors
+    # height_scanner = RayCasterCfg(
+    #     prim_path="{ENV_REGEX_NS}/Robot/base",
+    #     offset=RayCasterCfg.OffsetCfg(pos=(0.0, 0.0, 20.0)),
+    #     ray_alignment="yaw",
+    #     pattern_cfg=patterns.GridPatternCfg(resolution=0.1, size=[1.6, 1.0]),
+    #     debug_vis=False,
+    #     mesh_prim_paths=["/World/ground"],
+    # )
+    # height_scanner_base = RayCasterCfg(
+    #     prim_path="{ENV_REGEX_NS}/Robot/base",
+    #     offset=RayCasterCfg.OffsetCfg(pos=(0.0, 0.0, 20.0)),
+    #     ray_alignment="yaw",
+    #     pattern_cfg=patterns.GridPatternCfg(resolution=0.05, size=(0.1, 0.1)),
+    #     debug_vis=False,
+    #     mesh_prim_paths=["/World/ground"],
+    # )
+    #看看这两个行不行
+    contact_sensor = ContactSensorCfg(prim_path="{ENV_REGEX_NS}/Robot/.*", history_length=3, track_air_time=True)
+    contact_forces = ContactSensorCfg(prim_path="{ENV_REGEX_NS}/Robot/(.*FL_FOOT|.*FR_FOOT|.*HL_FOOT|.*HR_FOOT)", history_length=3, track_air_time=True)
     # lights
     sky_light = AssetBaseCfg(
         prim_path="/World/skyLight",
@@ -110,11 +145,11 @@ class CommandsCfg:
 
     base_velocity = mdp.UniformThresholdVelocityCommandCfg(
         asset_name="robot",
-        resampling_time_range=(10.0, 10.0),
-        rel_standing_envs=0.02,
+        resampling_time_range=(8.0, 10.0),
+        rel_standing_envs=0.10,
         rel_heading_envs=1.0,
         heading_command=True,
-        heading_control_stiffness=0.5,
+        heading_control_stiffness=0.8,
         debug_vis=True,
         ranges=mdp.UniformThresholdVelocityCommandCfg.Ranges(
             lin_vel_x=(-1.0, 1.0), lin_vel_y=(-1.0, 1.0), ang_vel_z=(-1.0, 1.0), heading=(-math.pi, math.pi)
@@ -375,6 +410,7 @@ class RewardsCfg:
     lin_vel_z_l2 = RewTerm(func=mdp.lin_vel_z_l2, weight=0.0)
     ang_vel_xy_l2 = RewTerm(func=mdp.ang_vel_xy_l2, weight=0.0)
     flat_orientation_l2 = RewTerm(func=mdp.flat_orientation_l2, weight=0.0)
+    body_orientation_l2 = RewTerm(func=mdp.body_orientation_l2, weight=0.0)
     base_height_l2 = RewTerm(
         func=mdp.base_height_l2,
         weight=0.0,
@@ -453,17 +489,17 @@ class RewardsCfg:
         },
     )
 
-    wheel_vel_penalty = RewTerm(
-        func=mdp.wheel_vel_penalty,
-        weight=0.0,
-        params={
-            "asset_cfg": SceneEntityCfg("robot", joint_names=""),
-            "sensor_cfg": SceneEntityCfg("contact_forces", body_names=""),
-            "command_name": "base_velocity",
-            "velocity_threshold": 0.5,
-            "command_threshold": 0.1,
-        },
-    )
+    # wheel_vel_penalty = RewTerm(
+    #     func=mdp.wheel_vel_penalty,
+    #     weight=0.0,
+    #     params={
+    #         "asset_cfg": SceneEntityCfg("robot", joint_names=""),
+    #         "sensor_cfg": SceneEntityCfg("contact_sensor", body_names=""),
+    #         "command_name": "base_velocity",
+    #         "velocity_threshold": 0.5,
+    #         "command_threshold": 0.1,
+    #     },
+    # )
 
     joint_mirror = RewTerm(
         func=mdp.joint_mirror,
@@ -511,22 +547,22 @@ class RewardsCfg:
         func=mdp.undesired_contacts,
         weight=0.0,
         params={
-            "sensor_cfg": SceneEntityCfg("contact_forces", body_names=""),
+            "sensor_cfg": SceneEntityCfg("contact_sensor", body_names=""),
             "threshold": 1.0,
         },
     )
     contact_forces = RewTerm(
         func=mdp.contact_forces,
         weight=0.0,
-        params={"sensor_cfg": SceneEntityCfg("contact_forces", body_names=""), "threshold": 100.0},
+        params={"sensor_cfg": SceneEntityCfg("contact_sensor", body_names=""), "threshold": 180.0},
     )
 
     # Velocity-tracking rewards
     track_lin_vel_xy_exp = RewTerm(
-        func=mdp.track_lin_vel_xy_exp, weight=0.0, params={"command_name": "base_velocity", "std": math.sqrt(0.25)}
+        func=mdp.track_lin_vel_xy_exp, weight=0.0, params={"command_name": "base_velocity", "std": 0.5}
     )
     track_ang_vel_z_exp = RewTerm(
-        func=mdp.track_ang_vel_z_exp, weight=0.0, params={"command_name": "base_velocity", "std": math.sqrt(0.25)}
+        func=mdp.track_ang_vel_z_exp, weight=0.0, params={"command_name": "base_velocity", "std": 0.5}
     )
 
     # Others
@@ -536,14 +572,14 @@ class RewardsCfg:
         params={
             "command_name": "base_velocity",
             "threshold": 0.5,
-            "sensor_cfg": SceneEntityCfg("contact_forces", body_names=""),
+            "sensor_cfg": SceneEntityCfg("contact_sensor", body_names=""),
         },
     )
 
     feet_air_time_variance = RewTerm(
         func=mdp.feet_air_time_variance_penalty,
         weight=0,
-        params={"sensor_cfg": SceneEntityCfg("contact_forces", body_names="")},
+        params={"sensor_cfg": SceneEntityCfg("contact_sensor", body_names="")},
     )
 
     feet_gait = RewTerm(
@@ -557,7 +593,7 @@ class RewardsCfg:
             "command_threshold": 0.1,
             "synced_feet_pair_names": (("", ""), ("", "")),
             "asset_cfg": SceneEntityCfg("robot"),
-            "sensor_cfg": SceneEntityCfg("contact_forces"),
+            "sensor_cfg": SceneEntityCfg("contact_sensor"),
         },
     )
 
@@ -565,7 +601,7 @@ class RewardsCfg:
         func=mdp.feet_contact,
         weight=0.0,
         params={
-            "sensor_cfg": SceneEntityCfg("contact_forces", body_names=""),
+            "sensor_cfg": SceneEntityCfg("contact_sensor", body_names=""),
             "command_name": "base_velocity",
             "expect_contact_num": 2,
         },
@@ -575,7 +611,7 @@ class RewardsCfg:
         func=mdp.feet_contact_without_cmd,
         weight=0.0,
         params={
-            "sensor_cfg": SceneEntityCfg("contact_forces", body_names=""),
+            "sensor_cfg": SceneEntityCfg("contact_sensor", body_names=""),
             "command_name": "base_velocity",
         },
     )
@@ -584,7 +620,7 @@ class RewardsCfg:
         func=mdp.feet_stumble,
         weight=0.0,
         params={
-            "sensor_cfg": SceneEntityCfg("contact_forces", body_names=""),
+            "sensor_cfg": SceneEntityCfg("contact_sensor", body_names=""),
         },
     )
 
@@ -592,7 +628,7 @@ class RewardsCfg:
         func=mdp.feet_slide,
         weight=0.0,
         params={
-            "sensor_cfg": SceneEntityCfg("contact_forces", body_names=""),
+            "sensor_cfg": SceneEntityCfg("contact_sensor", body_names=""),
             "asset_cfg": SceneEntityCfg("robot", body_names=""),
         },
     )
@@ -668,7 +704,7 @@ class TerminationsCfg:
     # Contact sensor
     illegal_contact = DoneTerm(
         func=mdp.illegal_contact,
-        params={"sensor_cfg": SceneEntityCfg("contact_forces", body_names=""), "threshold": 1.0},
+        params={"sensor_cfg": SceneEntityCfg("contact_forces", body_names=""), "threshold": 0.5},
     )
 
     bad_orientation_2 = DoneTerm(func=mdp.bad_orientation_2)
@@ -696,13 +732,24 @@ class CurriculumCfg:
 # Environment configuration
 ##
 
+from dataclasses import field
+# from functools import partial
+
+# from dataclasses import field 
+from isaaclab.utils.configclass import configclass
+# def make_scene():
+#     return MySceneCfg(num_envs=4096, env_spacing=2.5)
 
 @configclass
 class LocomotionVelocityRoughEnvCfg(ManagerBasedRLEnvCfg):
     """Configuration for the locomotion velocity-tracking environment."""
 
     # Scene settings
-    scene: MySceneCfg = MySceneCfg(num_envs=4096, env_spacing=2.5)
+    scene: MySceneCfg = field(default_factory=MySceneCfg)
+    # scene: MySceneCfg = MySceneCfg()
+    # scene: MySceneCfg = field(
+    #     default_factory=lambda: MySceneCfg(num_envs=4096, env_spacing=2.5)
+    # )
     # Basic settings
     observations: ObservationsCfg = ObservationsCfg()
     actions: ActionsCfg = ActionsCfg()
